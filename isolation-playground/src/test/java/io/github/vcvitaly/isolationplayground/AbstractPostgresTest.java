@@ -13,14 +13,20 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.sql.SQLException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext
 public abstract class AbstractPostgresTest {
+
+    /** PostgreSQL error code serialization_failure. */
+    protected static final String SERIALIZATION_FAILURE = "40001";
 
     protected final Logger log = LoggerFactory.getLogger(getClass());
 
@@ -55,5 +61,28 @@ public abstract class AbstractPostgresTest {
         return Executors.newSingleThreadExecutor(
                 r -> new Thread(r, name)
         );
+    }
+
+    /**
+     * Asserts that {@code failure} is PostgreSQL's serialization_failure (SQLSTATE 40001).
+     * Tests that expect a transaction to be rejected call this, so that a final balance which a
+     * lost update would also produce is not mistaken for the rejection.
+     */
+    protected static void assertSerializationFailure(Throwable failure) {
+        assertThat(failure)
+                .as("the second writer should have been rejected with a serialization failure")
+                .isNotNull();
+        assertThat(sqlStateOf(failure))
+                .as("SQLSTATE of %s", failure)
+                .isEqualTo(SERIALIZATION_FAILURE);
+    }
+
+    private static String sqlStateOf(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sqlException && sqlException.getSQLState() != null) {
+                return sqlException.getSQLState();
+            }
+        }
+        return null;
     }
 }
