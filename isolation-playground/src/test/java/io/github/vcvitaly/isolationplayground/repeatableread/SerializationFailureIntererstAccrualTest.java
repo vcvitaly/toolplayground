@@ -47,7 +47,7 @@ public class SerializationFailureIntererstAccrualTest extends AbstractPostgresTe
 
         CompletableFuture<Void> cf1 = CompletableFuture.runAsync(() -> t1.execute(_ -> {
             log.info("Started transaction 1");
-            accountsRepository.withdraw(3, 100);
+            accountsRepository.withdraw(BOB_2_ID, 100);
             setPhase(Phases._1_TX1_WITHDRAWN_FROM_BOB);
             await(Phases._2_TX2_BLOCKED_ON_BOBS_ROW);
             return null;
@@ -89,7 +89,7 @@ public class SerializationFailureIntererstAccrualTest extends AbstractPostgresTe
                         List.of(200.0, 700.0)
                 );
         // TX2 rolled back as a whole, so alice did not get her interest either.
-        assertThat(accountsRepository.findById(1).amount()).isEqualTo(1000);
+        assertThat(accountsRepository.findById(ALICE_ID).amount()).isEqualTo(1000);
     }
 
     private enum Phases implements TransactionalPhase {

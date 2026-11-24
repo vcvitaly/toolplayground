@@ -47,12 +47,12 @@ public class LostUpdateTest extends AbstractPostgresTest {
         });
 
         CompletableFuture.allOf(cf1, cf2).join();
-        assertThat(accountsRepository.findById(1).amount()).isEqualTo(900);
+        assertThat(accountsRepository.findById(ALICE_ID).amount()).isEqualTo(900);
     }
 
     private void deposit100ForAlice() {
-        Account alice = accountsRepository.findById(1);
+        Account alice = accountsRepository.findById(ALICE_ID);
         TestUtil.sleep(100);
-        accountsRepository.setAmount(1, alice.amount() + 100);
+        accountsRepository.setAmount(ALICE_ID, alice.amount() + 100);
     }
 }

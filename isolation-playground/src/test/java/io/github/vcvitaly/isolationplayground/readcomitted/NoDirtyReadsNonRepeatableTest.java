@@ -32,8 +32,8 @@ class NoDirtyReadsNonRepeatableTest extends AbstractPostgresTest {
         CompletableFuture<Void> cf1 = CompletableFuture.runAsync(() -> {
             t1.execute(_ -> {
                 log.info("Started thread 1");
-                accountsRepository.withdraw(1, 200);
-                Account alice = accountsRepository.findById(1);
+                accountsRepository.withdraw(ALICE_ID, 200);
+                Account alice = accountsRepository.findById(ALICE_ID);
                 assertThat(alice.amount()).isEqualTo(800);
                 phase.set(Phases._1_TX1_WITHDRAWN_FROM_ALICE);
                 await(Phases._2_TX2_CHECKED_BALANCE);
@@ -46,11 +46,11 @@ class NoDirtyReadsNonRepeatableTest extends AbstractPostgresTest {
             log.info("Started thread 2");
             await(Phases._1_TX1_WITHDRAWN_FROM_ALICE);
             t2.execute(_ -> {
-                Account alice = accountsRepository.findById(1);
+                Account alice = accountsRepository.findById(ALICE_ID);
                 assertThat(alice.amount()).isEqualTo(1000);
                 phase.set(Phases._2_TX2_CHECKED_BALANCE);
                 await(Phases._3_TX1_COMMITTED);
-                alice = accountsRepository.findById(1);
+                alice = accountsRepository.findById(ALICE_ID);
                 assertThat(alice.amount()).isEqualTo(800);
                 return null;
             });

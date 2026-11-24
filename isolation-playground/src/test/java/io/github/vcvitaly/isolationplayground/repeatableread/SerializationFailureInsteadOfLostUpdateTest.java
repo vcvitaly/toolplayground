@@ -40,11 +40,11 @@ public class SerializationFailureInsteadOfLostUpdateTest extends AbstractPostgre
         CompletableFuture<Void> cf1 = CompletableFuture.runAsync(() -> {
             t1.execute(_ -> {
                 log.info("Started transaction 1");
-                Account alice = accountsRepository.findById(1);
+                Account alice = accountsRepository.findById(ALICE_ID);
                 assertThat(alice.amount()).isEqualTo(800.00);
                 setPhase(Phases._1_TX1_CHECKED_BALANCE);
                 await(Phases._2_TX2_CHECKED_BALANCE);
-                accountsRepository.setAmount(1, alice.amount() + 100);
+                accountsRepository.setAmount(ALICE_ID, alice.amount() + 100);
                 return null;
             });
             setPhase(Phases._3_TX1_COMMITTED);
@@ -53,12 +53,12 @@ public class SerializationFailureInsteadOfLostUpdateTest extends AbstractPostgre
         CompletableFuture<Void> cf2 = CompletableFuture.runAsync(() -> t2.execute(status -> {
             log.info("Started transaction 2");
             await(Phases._1_TX1_CHECKED_BALANCE);
-            Account alice = accountsRepository.findById(1);
+            Account alice = accountsRepository.findById(ALICE_ID);
             assertThat(alice.amount()).isEqualTo(800.00);
             setPhase(Phases._2_TX2_CHECKED_BALANCE);
             await(Phases._3_TX1_COMMITTED);
             try {
-                accountsRepository.setAmount(1, alice.amount() + 100);
+                accountsRepository.setAmount(ALICE_ID, alice.amount() + 100);
             } catch (Exception e) {
                 log.error("Failed to set amount", e);
                 tx2Failure.set(e);
@@ -68,7 +68,7 @@ public class SerializationFailureInsteadOfLostUpdateTest extends AbstractPostgre
         }), getExecutor("tx2-thread"));
 
         CompletableFuture.allOf(cf1, cf2).join();
-        assertThat(accountsRepository.findById(1).amount()).isEqualTo(900);
+        assertThat(accountsRepository.findById(ALICE_ID).amount()).isEqualTo(900);
         // A lost update would also leave 900, so the balance alone does not prove the rejection.
         assertSerializationFailure(tx2Failure.get());
     }

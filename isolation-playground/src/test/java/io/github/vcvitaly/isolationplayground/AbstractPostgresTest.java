@@ -28,6 +28,11 @@ public abstract class AbstractPostgresTest {
     /** PostgreSQL error code serialization_failure. */
     protected static final String SERIALIZATION_FAILURE = "40001";
 
+    /** Account ids of the rows inserted by the test fixtures (initial_accounts.sql and inline inserts). */
+    protected static final int ALICE_ID = 1;
+    protected static final int BOB_1_ID = 2;
+    protected static final int BOB_2_ID = 3;
+
     protected final Logger log = LoggerFactory.getLogger(getClass());
 
     protected final AtomicReference<TransactionalPhase> phase = new AtomicReference<>();
