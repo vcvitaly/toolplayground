@@ -57,7 +57,7 @@ sequenceDiagram
 
     T1->>DB: deposit(acc3, 100) → acc3 = 1000
     T1->>T1: COMMIT
-    T1-->>T2: signal: _3_DEPOSITED_TO_BOB2
+    T1-->>T2: signal: _3_TX1_DEPOSITED_TO_BOB2_AND_COMMITTED
 
     T2->>DB: findById(3) → bob3 = 1000
     Note over T2: READ COMMITTED sees T1's commit for acc3 and actually reads 1000

@@ -38,7 +38,7 @@ public class WriteSkewTest extends AbstractPostgresTest {
             assertThat(sum).isEqualTo(900);
             phase.set(Phases._1_TX1_CHECKED_BALANCE);
             await(Phases._2_TX2_CHECKED_BALANCE);
-            accountsRepository.withdraw(2, 600.0);
+            accountsRepository.withdraw(BOB_1_ID, 600.0);
             phase.set(Phases._3_TX1_UPDATED_BALANCE);
             await(Phases._4_TX2_COMMITTED);
             return null;
@@ -52,7 +52,7 @@ public class WriteSkewTest extends AbstractPostgresTest {
                 assertThat(sum).isEqualTo(900);
                 phase.set(Phases._2_TX2_CHECKED_BALANCE);
                 await(Phases._3_TX1_UPDATED_BALANCE);
-                accountsRepository.withdraw(3, 600.0);
+                accountsRepository.withdraw(BOB_2_ID, 600.0);
                 return null;
             });
         }, getExecutor("tx2-thread")).whenComplete((v, e) -> {
