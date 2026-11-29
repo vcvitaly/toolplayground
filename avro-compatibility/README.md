@@ -1,23 +1,14 @@
-# Avro compatibility module: changes and test rationale
-
-Nov 24, 2026 · @Vitakos
+# Avro compatibility module design and test rationale
 
 ## Summary
 
-Two commits turn the empty `avro-compatibility` module into a test suite of 42 tests in three layers. Each layer answers one question about Avro schema evolution on Kafka.
-
-| Commit | Date | What it does | Size |
-| --- | --- | --- | --- |
-| `63aa555` code review and quality fix | 24 Nov 2026, 16:30 | Fixes six review findings: partition ordering, a test that did not test its claim, loose error checks, a fixture type bug, leftover state, and the consumer's polling budget | 7 files, +146 / −41 |
-| `76b152d` implement avro compatibility module | 24 Nov 2026, 06:10 | Adds 9 schema versions of one `Customer` record, the test support classes, and the three test layers | 24 files, +1176 / −3 |
+The `avro-compatibility` module explores Avro schema evolution on Kafka through 42 test cases across three layers. The integration layers use Testcontainers to start Kafka and Schema Registry with Confluent Platform 8.1.7 images.
 
 | Layer | Package | Tests | Infrastructure | Question it answers |
 | --- | --- | --- | --- | --- |
 | 1. Avro schema resolution | `resolution/` | 28 (14 of them from one parameterized table) | None | Can this reader schema decode bytes written with that writer schema? |
 | 2. Registry rules | `registry/` | 8 | Kafka + Schema Registry | Which schema changes does each compatibility level let through? |
 | 3. Rollouts | `kafka/` | 6 | Kafka + Schema Registry | What happens to real producers and consumers when they upgrade in a given order? |
-
-All 42 tests pass on `63aa555`. The integration layers run against Confluent Platform 8.1.7 images started by Testcontainers.
 
 ## Background
 
@@ -47,9 +38,7 @@ The registry checks a schema when it is registered under a subject. An incompati
 
 The same idea predates Kafka. Martin Kleppmann's [comparison of Avro, Protocol Buffers and Thrift](https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html) explains why Avro's name-based resolution makes defaults essential. The [Tolerant Reader](https://martinfowler.com/bliki/TolerantReader.html) pattern is the general principle behind "ignore fields you do not know".
 
-## Commit 76b152d: the module
-
-`76b152d` adds everything the suite needs: a build, nine versions of one record, a small support package, and three test layers that go from pure Avro to real producers and consumers.
+## How the module is built
 
 ### Build
 
@@ -61,7 +50,7 @@ The same idea predates Kafka. Martin Kleppmann's [comparison of Avro, Protocol B
 | `org.testcontainers:testcontainers-kafka` | 2.0.4 | `ConfluentKafkaContainer` |
 | `spring-boot-starter-test` | managed | `@SpringBootTest`, JUnit 5, AssertJ |
 
-Confluent 8.1.x was chosen because it ships Apache Kafka 4.1.x ([interoperability table](https://docs.confluent.io/platform/current/installation/versions-interoperability.html#cp-and-apache-ak-compatibility)), matching the `kafka-clients` version Spring Boot manages. The module also gained the Confluent Maven repository and lost the unused `spring-boot-starter-web`.
+Confluent 8.1.x was chosen because it ships Apache Kafka 4.1.x ([interoperability table](https://docs.confluent.io/platform/current/installation/versions-interoperability.html#cp-and-apache-ak-compatibility)), matching the `kafka-clients` version Spring Boot manages. The build resolves Confluent dependencies from the Confluent Maven repository.
 
 ### Schemas
 
@@ -96,6 +85,12 @@ All versions share one record name on purpose. Generated `SpecificRecord` classe
 
 The containers follow the [singleton containers](https://java.testcontainers.org/test_framework_integration/manual_lifecycle_control/#singleton-containers) pattern rather than `@Container static`. A `@Container` field in an abstract base is stopped after each test class, while Spring keeps the cached context that points at it. Kafka uses [`ConfluentKafkaContainer`](https://java.testcontainers.org/modules/kafka/#using-orgtestcontainerskafkaconfluentkafkacontainer) with an extra [listener](https://java.testcontainers.org/modules/kafka/#register-listeners) `kafka:19092` so the registry container can reach the broker by alias.
 
+Each rollout test uses a fresh single-partition topic so it can assert that backlog records arrive before newly produced records. Kafka guarantees ordering within a partition. [Apache Kafka documentation](https://kafka.apache.org/41/getting-started/introduction/#main-concepts-and-terminology)
+
+Test consumers use temporary groups and leave offsets unsaved. After each integration test, the shared fixture removes test topics, subject compatibility overrides, and schemas. Schema Registry requires a soft delete before permanent deletion. [Confluent schema deletion guidelines](https://docs.confluent.io/platform/current/schema-registry/schema-deletion-guidelines.html#hard-delete-a-schema)
+
+`assertProducerRejectedAsIncompatible` checks for a `SerializationException` caused by a registry `RestClientException` with HTTP status 409.
+
 ### Tests
 
 | Class | Tests | What it covers |
@@ -110,30 +105,9 @@ The containers follow the [singleton containers](https://java.testcontainers.org
 
 The resolution tests end in `Test` rather than `IntegrationTest`, because they start no containers. That is a deliberate exception to the naming rule in `AGENTS.md`.
 
-## Commit 63aa555: review fixes
-
-`63aa555` fixes six review findings, five rated P2 and one nit. Two of them were real test bugs: one test could fail at random, and one passed without testing what its name claimed.
-
-| # | Finding | Fix | How it was verified |
-| --- | --- | --- | --- |
-| 1 | Rollout tests asserted arrival order, but records with different keys can land in different partitions. Kafka orders events [only within a partition](https://kafka.apache.org/41/getting-started/introduction/#main-concepts-and-terminology). The reviewer saw the backward test fail with 3 partitions. | `newTopic()` creates every Kafka test topic through the admin client with exactly 1 partition. The order checks stay, because order (backlog first, then new messages) is the point of a rollout. The forward test now checks that no record has `email`, not just the last one. | Full suite green |
-| 2 | The `NONE` test only produced v1 and handed v2 to the reader, so removing `NONE` left it green. | Renamed to `withoutTheGuard_aProducerShipsV2AndTheUpgradedConsumerChokesOnTheV1Backlog`. Under `NONE` it now produces and acknowledges a v2 record, then the v2 consumer fails on the v1 record before it. | Probe: with the `NONE` line removed, the second produce was refused with 409 (`READER_FIELD_MISSING_DEFAULT_VALUE`) and the test failed, as it should |
-| 3 | Producer rejection checks accepted any `RestClientException`, so a 401 or 500 would count as "incompatible". | New helper `assertProducerRejectedAsIncompatible` requires a `SerializationException` whose cause is a `RestClientException` with status 409. | Full suite green |
-| 4 | `Customers` set `id` with a ternary mixing `long` and `int`. Java promotes both branches to `long`, so `int` fields got a `Long`. | Two explicit branches: `Integer` for `int` fields, `Long` for `long` fields. | Full suite green |
-| 5 | Topics, subjects and subject compatibility overrides outlived each test, against the `AGENTS.md` rule that tests leave no side effects. Consumers also committed offsets: [`enable.auto.commit`](https://kafka.apache.org/41/configuration/consumer-configs/#consumerconfigs_enable.auto.commit) defaults to `true`. | An `@AfterEach` deletes the test's topics, then for each subject: [`DELETE /config/{subject}`](<https://docs.confluent.io/platform/current/schema-registry/develop/api.html#delete--config-(string-subject)>), a soft delete and a [permanent delete](https://docs.confluent.io/platform/current/schema-registry/schema-deletion-guidelines.html#hard-delete-a-schema) (the registry requires soft before hard), ignoring 404s. Consumers set `enable.auto.commit=false`. | Probe after every test: broker held only `_schemas`, registry held no subjects, no compatibility override remained |
-| 6 (nit) | Consumer timeouts were magic numbers and the loop used wall-clock time. | Constants `CONSUME_TIMEOUT` (30 s) and `MAX_POLL_INTERVAL` (500 ms); a `System.nanoTime()` deadline; each `poll()` capped at the time left. | Full suite green |
-
-One detail of fix 3: the project pins AssertJ 3.11.1, which has no `.cause()` navigation, so the helper uses `catchThrowable` and checks `getCause()` directly.
-
-The two probes were temporary edits, reverted before the final run. They are not part of the commit.
-
 ## Why these test cases
 
 The cases were picked so that every resolution rule in the Avro spec is hit once, every compatibility direction gets at least one change that passes and one that fails, and every registry guard in the rollout layer is paired with the failure it prevents.
-
-&#91;embedded content: test layers · 42 tests in 3 packages\]
-
-The rollout layer is highlighted because it is the only one that shows a schema passing the registry and still breaking a consumer.
 
 ### Selection principles
 
@@ -141,8 +115,8 @@ The rollout layer is highlighted because it is the only one that shows a schema 
 2. **Asymmetric changes on purpose.** Five of the seven changes are compatible in only one direction. Only asymmetric cases tell backward and forward apart; a suite of "add a field with a default" cases would pass under every level and teach nothing.
 3. **Both outcomes for every claim.** Each layer shows a change being accepted and a change being refused, so a test that passes for the wrong reason (for example a broken check that always says "compatible") would be caught by its sibling.
 4. **Static check and real bytes agree.** `CompatibilityMatrixTest` asks Avro's [`SchemaCompatibility`](<https://avro.apache.org/docs/1.12.0/api/java/org/apache/avro/SchemaCompatibility.html#checkReaderWriterCompatibility(org.apache.avro.Schema,org.apache.avro.Schema)>) for a verdict; the backward and forward resolution tests encode and decode real bytes for the same pairs. Schema Registry relies on the static verdict, so the suite shows it predicts what decoding actually does.
-5. **Each guard has a counterfactual.** Every rollout test where the registry refuses a schema has a sibling that shows the consumer crash when the guard is missing or set to the wrong level. Review finding 2 was exactly a test that lost its counterfactual.
-6. **Ordered by cost.** Layer 1 runs in about a second with no Docker; layers 2 and 3 need containers. Most rules are pinned in the cheap layer, and the expensive layers add only what needs a registry or a broker.
+5. **Each guard has a counterfactual.** Every rollout test where the registry refuses a schema has a sibling that shows the consumer crash when the guard is missing or set to the wrong level.
+6. **Ordered by cost.** Layer 1 checks Avro resolution without Docker. Layers 2 and 3 use containers to exercise registry enforcement and broker behavior.
 
 ### Layer 1: why each schema change
 
@@ -187,7 +161,6 @@ The suite covers record fields, one enum and one type promotion. These gaps are 
 - **Other subject strategies.** Only the default `TopicNameStrategy` is used. `RecordNameStrategy` changes which schemas are compared with each other.
 - **`use.latest.version` and pre-registered schemas.** Production setups often turn off `auto.register.schemas`; the tests always register from the producer.
 - **Protobuf and JSON Schema.** Schema Registry supports both, with different compatibility rules. The module is Avro only.
-- **AssertJ 3.11.1.** The pinned version lacks newer exception navigation. Upgrading it in the shared build conventions would simplify the 409 helper.
 
 ## References
 
@@ -202,7 +175,6 @@ The suite covers record fields, one enum and one type promotion. These gaps are 
 - Confluent. [Formats, Serializers, and Deserializers](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html): `TopicNameStrategy`, `auto.register.schemas`, `use.latest.version`.
 - Confluent. [Supported Versions and Interoperability](https://docs.confluent.io/platform/current/installation/versions-interoperability.html): Confluent Platform 8.1.x ships Kafka 4.1.x.
 - Apache Kafka 4.1. [Introduction](https://kafka.apache.org/41/getting-started/introduction/): ordering within a partition.
-- Apache Kafka 4.1. [Consumer Configs](https://kafka.apache.org/41/configuration/consumer-configs/#consumerconfigs_enable.auto.commit): `enable.auto.commit` defaults to `true`.
 - Testcontainers for Java. [Kafka module](https://java.testcontainers.org/modules/kafka/) and [Singleton containers](https://java.testcontainers.org/test_framework_integration/manual_lifecycle_control/#singleton-containers).
 
 ### Articles and books
